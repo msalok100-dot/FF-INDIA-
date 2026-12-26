@@ -1,0 +1,6 @@
+{
+  "name": "FF India",
+  "description": "Multilingual esports guild portal with Normal Member, VIP, Registration, and Owner Approval workflows backed by salted PBKDF2 security.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

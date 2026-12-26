@@ -1,0 +1,238 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // Zero-DB-read bootstrapped Owner identity (requires verified email)
+    function isBootstrappedOwner() {
+      return isSignedIn() &&
+             ('email_verified' in request.auth.token) &&
+             request.auth.token.email_verified == true &&
+             ('email' in request.auth.token) &&
+             request.auth.token.email == 'msalok100@gmail.com';
+    }
+
+    function isApprovedMember() {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'APPROVED';
+    }
+
+    function isVipMember() {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'APPROVED' &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'VIP';
+    }
+
+    // --- Validation Blueprints ---
+    function isValidMemberProfile(data, userId) {
+      return data.userId == userId &&
+             data.memberId is string && data.memberId.size() >= 4 && data.memberId.size() <= 32 &&
+             data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80 &&
+             data.ign is string && data.ign.size() >= 2 && data.ign.size() <= 40 &&
+             data.ffUid is string && data.ffUid.size() >= 5 && data.ffUid.size() <= 15 &&
+             data.mobileNumber is string && data.mobileNumber.size() >= 0 && data.mobileNumber.size() <= 15 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+             data.role in ['NORMAL', 'VIP', 'OWNER'] &&
+             data.requestedTier in ['NORMAL', 'VIP'] &&
+             data.status in ['PENDING', 'APPROVED', 'REJECTED', 'SUSPENDED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRoomMatch(data) {
+      return data.title is string && data.title.size() >= 2 && data.title.size() <= 80 &&
+             data.mapName is string && data.mapName.size() >= 2 && data.mapName.size() <= 40 &&
+             data.mode is string && data.mode.size() >= 2 && data.mode.size() <= 40 &&
+             data.scheduleText is string && data.scheduleText.size() >= 2 && data.scheduleText.size() <= 60 &&
+             data.prizeLabel is string && data.prizeLabel.size() >= 1 && data.prizeLabel.size() <= 50 &&
+             data.maxSlots is int && data.maxSlots >= 2 && data.maxSlots <= 100 &&
+             data.visibility in ['ALL', 'VIP_ONLY'] &&
+             data.credentialsUnlocked is bool &&
+             data.joinedUids is list && data.joinedUids.size() <= 100 &&
+             (data.joinedUids.size() == 0 || data.joinedUids[0] is string) &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRoomCredentials(data) {
+      return data.roomId is string && data.roomId.size() <= 40 &&
+             data.roomPassword is string && data.roomPassword.size() <= 40 &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAnnouncement(data) {
+      return data.title is string && data.title.size() >= 2 && data.title.size() <= 100 &&
+             data.body is string && data.body.size() >= 2 && data.body.size() <= 1000 &&
+             data.audience in ['ALL', 'VIP_ONLY'] &&
+             data.pinned is bool &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- /users/{userId} (PII Isolated to Self or Verified Owner) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isBootstrappedOwner());
+      allow list: if isBootstrappedOwner();
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll(['userId', 'memberId', 'displayName', 'ign', 'ffUid', 'mobileNumber', 'role', 'requestedTier', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'memberId', 'displayName', 'ign', 'ffUid', 'mobileNumber', 'email', 'role', 'requestedTier', 'status', 'createdAt', 'updatedAt']) &&
+                       isValidMemberProfile(incoming(), userId) &&
+                       (
+                         (isBootstrappedOwner() && incoming().role == 'OWNER' && incoming().status == 'APPROVED') ||
+                         (incoming().role == 'NORMAL' && incoming().status == 'PENDING')
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidMemberProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().memberId == existing().memberId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (isBootstrappedOwner() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'ign', 'ffUid', 'mobileNumber', 'role', 'status', 'updatedAt'])) ||
+                         (request.auth.uid == userId &&
+                           incoming().role == existing().role &&
+                           incoming().status == existing().status &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'ign', 'ffUid', 'mobileNumber', 'requestedTier', 'updatedAt']))
+                       );
+
+      allow delete: if isBootstrappedOwner() && isValidId(userId) && userId != request.auth.uid;
+    }
+
+    // --- /room_matches/{matchId} ---
+    match /room_matches/{matchId} {
+      allow get: if isSignedIn() && isValidId(matchId) && (
+        isBootstrappedOwner() ||
+        existing().visibility == 'ALL' ||
+        isVipMember() ||
+        request.auth.uid in existing().joinedUids
+      );
+
+      // No get()/exists() in allow list; client queries match visibility or joinedUids or owner
+      allow list: if isSignedIn() && (
+        isBootstrappedOwner() ||
+        resource.data.visibility == 'ALL' ||
+        request.auth.uid in resource.data.joinedUids
+      );
+
+      allow create: if isBootstrappedOwner() &&
+                       isValidId(matchId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['title', 'mapName', 'mode', 'scheduleText', 'prizeLabel', 'maxSlots', 'visibility', 'credentialsUnlocked', 'joinedUids', 'ownerId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'mapName', 'mode', 'scheduleText', 'prizeLabel', 'maxSlots', 'visibility', 'credentialsUnlocked', 'joinedUids', 'ownerId', 'createdAt', 'updatedAt']) &&
+                       isValidRoomMatch(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(matchId) &&
+                       isValidRoomMatch(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (isBootstrappedOwner() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'mapName', 'mode', 'scheduleText', 'prizeLabel', 'maxSlots', 'visibility', 'credentialsUnlocked', 'joinedUids', 'updatedAt'])) ||
+                         // Join or leave self only (cannot add/remove other UIDs or exceed maxSlots)
+                         (isApprovedMember() &&
+                           (existing().visibility == 'ALL' || isVipMember()) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['joinedUids', 'updatedAt']) &&
+                           incoming().joinedUids.size() <= existing().maxSlots &&
+                           (
+                             // Self-join (only allowed when NOT already joined)
+                             (!(request.auth.uid in existing().joinedUids) &&
+                               incoming().joinedUids.size() == existing().joinedUids.size() + 1 &&
+                               incoming().joinedUids.hasAll(existing().joinedUids) &&
+                               request.auth.uid in incoming().joinedUids) ||
+                             // Self-leave (only allowed when ALREADY joined)
+                             ((request.auth.uid in existing().joinedUids) &&
+                               incoming().joinedUids.size() == existing().joinedUids.size() - 1 &&
+                               existing().joinedUids.hasAll(incoming().joinedUids) &&
+                               !(request.auth.uid in incoming().joinedUids))
+                           ))
+                       );
+
+      allow delete: if isBootstrappedOwner() && isValidId(matchId);
+
+      // Isolated Room ID/Password sub-document
+      match /secrets/credentials {
+        allow get: if isSignedIn() && isValidId(matchId) && (
+          isBootstrappedOwner() ||
+          (isApprovedMember() &&
+            get(/databases/$(database)/documents/room_matches/$(matchId)).data.credentialsUnlocked == true &&
+            request.auth.uid in get(/databases/$(database)/documents/room_matches/$(matchId)).data.joinedUids)
+        );
+        allow list: if false;
+        allow create: if isBootstrappedOwner() &&
+                         isValidId(matchId) &&
+                         incoming().ownerId == request.auth.uid &&
+                         incoming().keys().hasAll(['roomId', 'roomPassword', 'ownerId', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['roomId', 'roomPassword', 'ownerId', 'updatedAt']) &&
+                         isValidRoomCredentials(incoming());
+        allow update: if isBootstrappedOwner() &&
+                         isValidId(matchId) &&
+                         isValidRoomCredentials(incoming()) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['roomId', 'roomPassword', 'updatedAt']);
+        allow delete: if isBootstrappedOwner() && isValidId(matchId);
+      }
+    }
+
+    // --- /announcements/{announcementId} ---
+    match /announcements/{announcementId} {
+      allow get: if isSignedIn() && isValidId(announcementId) && (
+        isBootstrappedOwner() ||
+        existing().audience == 'ALL' ||
+        isVipMember()
+      );
+
+      allow list: if isSignedIn() && (
+        isBootstrappedOwner() ||
+        resource.data.audience == 'ALL'
+      );
+
+      allow create: if isBootstrappedOwner() &&
+                       isValidId(announcementId) &&
+                       incoming().authorId == request.auth.uid &&
+                       incoming().keys().hasAll(['title', 'body', 'audience', 'pinned', 'authorName', 'authorId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'body', 'audience', 'pinned', 'authorName', 'authorId', 'createdAt', 'updatedAt']) &&
+                       isValidAnnouncement(incoming());
+
+      allow update: if isBootstrappedOwner() &&
+                       isValidId(announcementId) &&
+                       isValidAnnouncement(incoming()) &&
+                       incoming().authorId == existing().authorId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'audience', 'pinned', 'updatedAt']);
+
+      allow delete: if isBootstrappedOwner() && isValidId(announcementId);
+    }
+  }
+}

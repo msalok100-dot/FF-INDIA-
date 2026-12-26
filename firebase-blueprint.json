@@ -1,0 +1,90 @@
+{
+  "entities": {
+    "MemberProfileDoc": {
+      "title": "MemberProfileDoc",
+      "description": "Private FF India guild membership profile keyed by Firebase Auth UID. Stores PII (mobile number, email) isolated to owner/self.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID owning this profile" },
+        "memberId": { "type": "string", "description": "Unique guild identifier such as FFI-ROHIT-482" },
+        "displayName": { "type": "string", "description": "Full name (2-80 chars)" },
+        "ign": { "type": "string", "description": "Free Fire in-game name (2-40 chars)" },
+        "ffUid": { "type": "string", "description": "Free Fire numeric UID (5-15 digits) or OWNER" },
+        "mobileNumber": { "type": "string", "description": "Phone number (10-13 digits)" },
+        "email": { "type": "string", "description": "Verified Google email address" },
+        "role": { "type": "string", "enum": ["NORMAL", "VIP", "OWNER"], "description": "Assigned role (owner-controlled)" },
+        "requestedTier": { "type": "string", "enum": ["NORMAL", "VIP"], "description": "Tier requested on application" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED", "SUSPENDED"], "description": "Approval state (owner-controlled)" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Mutable server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "memberId", "displayName", "ign", "ffUid", "mobileNumber", "role", "requestedTier", "status", "createdAt", "updatedAt"]
+    },
+    "RoomMatchDoc": {
+      "title": "RoomMatchDoc",
+      "description": "Custom Free Fire room match scheduled by the guild Owner.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Match headline (2-80 chars)" },
+        "mapName": { "type": "string", "description": "Map name (2-40 chars)" },
+        "mode": { "type": "string", "description": "Game mode (2-40 chars)" },
+        "scheduleText": { "type": "string", "description": "Display date/time (2-60 chars)" },
+        "prizeLabel": { "type": "string", "description": "Prize description (1-50 chars)" },
+        "maxSlots": { "type": "integer", "description": "Maximum allowed players (2-100)" },
+        "visibility": { "type": "string", "enum": ["ALL", "VIP_ONLY"], "description": "Room visibility tier" },
+        "credentialsUnlocked": { "type": "boolean", "description": "Whether joined players can reveal room secrets" },
+        "joinedUids": { "type": "array", "description": "Bounded list (<=100) of joined player UIDs" },
+        "ownerId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Mutable server timestamp" }
+      },
+      "required": ["title", "mapName", "mode", "scheduleText", "prizeLabel", "maxSlots", "visibility", "credentialsUnlocked", "joinedUids", "ownerId", "createdAt", "updatedAt"]
+    },
+    "RoomCredentialsDoc": {
+      "title": "RoomCredentialsDoc",
+      "description": "Isolated secret Room ID and password revealed only to Owner or joined players once unlocked.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "description": "Free Fire Custom Room ID (0-40 chars)" },
+        "roomPassword": { "type": "string", "description": "Custom Room password (0-40 chars)" },
+        "ownerId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Mutable server timestamp" }
+      },
+      "required": ["roomId", "roomPassword", "ownerId", "updatedAt"]
+    },
+    "AnnouncementDoc": {
+      "title": "AnnouncementDoc",
+      "description": "Guild notice published by the Owner.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Notice headline (2-100 chars)" },
+        "body": { "type": "string", "description": "Notice message (2-1000 chars)" },
+        "audience": { "type": "string", "enum": ["ALL", "VIP_ONLY"], "description": "Target audience" },
+        "pinned": { "type": "boolean", "description": "Whether pinned at top" },
+        "authorName": { "type": "string", "description": "Owner display name" },
+        "authorId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Mutable server timestamp" }
+      },
+      "required": ["title", "body", "audience", "pinned", "authorName", "authorId", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/MemberProfileDoc" },
+      "description": "User guild membership profile and isolated PII."
+    },
+    "/room_matches/{matchId}": {
+      "schema": { "$ref": "#/entities/RoomMatchDoc" },
+      "description": "Scheduled custom room tournaments."
+    },
+    "/room_matches/{matchId}/secrets/credentials": {
+      "schema": { "$ref": "#/entities/RoomCredentialsDoc" },
+      "description": "Protected room ID and password sub-document."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/AnnouncementDoc" },
+      "description": "Guild announcements."
+    }
+  }
+}
